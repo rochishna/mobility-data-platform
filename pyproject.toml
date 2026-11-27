@@ -13,6 +13,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 dashboard = ["dash>=2.17", "plotly>=5.20"]
+spark = ["pyspark>=3.5"]
+aws = ["boto3>=1.34"]
+airflow = ["apache-airflow>=3.0", "apache-airflow-providers-amazon>=9.0"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -20,6 +23,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"mdp.aws" = ["*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

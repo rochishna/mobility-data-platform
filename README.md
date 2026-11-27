@@ -108,6 +108,46 @@ Raw and star queries apply the review rule on every query; the rollup applies it
 Rollups win when a query scans the whole month; sort order wins when it filters. Sorting alone made the
 drill-down 5× faster than the same data shuffled. Details: [QUERY_TUNING.md](docs/QUERY_TUNING.md).
 
+## Running on AWS
+
+The same pipeline, distributed. The local ingestion still owns contracts, quarantine and the commit
+record; everything after it runs on AWS.
+
+```
+TLC file ─▶ ingest (local)            contracts, quarantine, late rows, commit record
+         ─▶ export to S3              only committed batches: lake/curated/…, lake/late/…
+         ─▶ Spark on EMR Serverless   star schema as partitioned Parquet in S3, tables in the Glue Data Catalog
+         ─▶ Redshift Serverless       one transaction per month: COPY → delete month → insert
+         ─▶ reconcile                 Redshift counts must equal the local DuckDB warehouse
+         (orchestrated by Airflow: monthly schedule, backfills, retries)
+```
+
+| Piece | File | Why it is built this way |
+|---|---|---|
+| Spark job | `src/mdp/spark/job.py` | Dynamic partition overwrite: rerunning a month replaces only that month. Standard library + PySpark only, so it ships to EMR as one file |
+| Glue job | `glue_jobs/build_month.py` | Same transform code as EMR, run as a serverless Glue job |
+| Catalog | Glue Data Catalog | EMR uses it as the Hive metastore; tables and partitions are queryable from Athena and Redshift Spectrum |
+| Redshift load | `src/mdp/aws/redshift.py`, `redshift_ddl.sql` | Data API batch = one transaction, so a failed load leaves the month as it was. Sort keys on date and zone |
+| Export | `src/mdp/aws/export.py` | Reads the manifest, so a crashed or superseded run never reaches S3. Reports which earlier months a file's late rows touch, so those are rebuilt too |
+| DAG | `dags/mobility_monthly.py` | `catchup=True` backfills past months; `max_active_runs=1` keeps months in order; 2 retries per task |
+| Infra | `infra/setup.sh`, `infra/teardown.sh` | One command up, one command down. EMR stops after 5 idle minutes |
+
+**Proof the two builds agree:** `tests/test_spark.py` builds the same months with Spark and with DuckDB and
+compares every fact row and every rollup row, including late arrivals and review holds. Breaking the
+hold rule in the Spark job makes it fail.
+
+**Run it** (AWS CLI signed in; Git Bash or WSL on Windows; Airflow runs in WSL or Docker):
+
+```bash
+pip install -e ".[spark,aws,airflow]"
+BUCKET=mobility-<yourname>-<random> REGION=us-east-1 bash infra/setup.sh   # prints the Airflow Variables to set
+airflow standalone                                                          # then trigger mobility_monthly
+BUCKET=... bash infra/teardown.sh                                           # when done: deletes everything
+```
+
+Cost: EMR Serverless and Redshift Serverless bill only while working; a month of taxi data is a few minutes
+of each. New Redshift Serverless accounts get a free-trial credit.
+
 ## Layout
 
 ```
@@ -122,6 +162,11 @@ src/mdp/ingest.py       command-line entry point
 src/mdp/warehouse.py    star schema + rollup from committed partitions, late-arrival merge
 src/mdp/dashboard.py    Plotly Dash app: query layer, figures, layout
 src/mdp/review.py       export / apply review decisions for held trips
+src/mdp/spark/job.py    the star schema in Spark (EMR Serverless / Glue), partitioned Parquet on S3
+src/mdp/aws/            export committed data to S3; idempotent Redshift loads
+glue_jobs/              AWS Glue entry point for the same Spark build
+dags/                   Airflow DAG: monthly schedule, backfills, retries
+infra/                  setup and teardown scripts, IAM policies
 configs/reviews/        reviewed exceptions (the audit trail, kept in git)
 configs/reference/      TLC taxi zone lookup (zone and borough names)
 benchmarks/             query-tuning case study
@@ -139,5 +184,6 @@ Lake layout: `raw/` (immutable inputs) · `curated/<source>/pickup_month=YYYY-MM
 4. ✅ Real-data decisions ([DATA_QUIRKS.md](docs/DATA_QUIRKS.md)) and measured benchmarks ([BENCHMARKS.md](docs/BENCHMARKS.md))
 5. ⬜ NOAA weather as a second source (config only)
 6. ✅ Star schema + query-tuning case study (DuckDB locally; Redshift with the AWS step)
-7. ⬜ AWS deployment (S3, Glue, Redshift) with Terraform
-8. ✅ Plotly Dash analytics app
+7. ✅ AWS pipeline: Spark on EMR Serverless, Glue Data Catalog, Redshift Serverless, Airflow (tested locally; Spark output matches DuckDB row for row)
+8. ⬜ First full run on AWS with real months; record runtimes and costs in docs/AWS_RUN.md
+9. ✅ Plotly Dash analytics app

@@ -1,0 +1,16 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "ListBucket", "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::__BUCKET__"},
+    {"Sid": "ReadWriteData", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+     "Resource": "arn:aws:s3:::__BUCKET__/*"},
+    {"Sid": "GlueCatalog", "Effect": "Allow",
+     "Action": ["glue:GetDatabase", "glue:GetDatabases", "glue:CreateDatabase", "glue:GetTable", "glue:GetTables",
+                "glue:CreateTable", "glue:UpdateTable", "glue:GetPartition", "glue:GetPartitions",
+                "glue:CreatePartition", "glue:BatchCreatePartition", "glue:UpdatePartition",
+                "glue:BatchGetPartition", "glue:DeletePartition", "glue:BatchDeletePartition"],
+     "Resource": ["arn:aws:glue:__REGION__:__ACCOUNT__:catalog",
+                  "arn:aws:glue:__REGION__:__ACCOUNT__:database/*",
+                  "arn:aws:glue:__REGION__:__ACCOUNT__:table/*"]}
+  ]
+}
